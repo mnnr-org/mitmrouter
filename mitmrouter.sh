@@ -24,16 +24,32 @@ esac
 SCRIPT_RELATIVE_DIR=$(dirname "${BASH_SOURCE[0]}")
 cd "$SCRIPT_RELATIVE_DIR"
 
+# mitmrouter.conf and the generated hostapd config hold the Wi-Fi passphrase
+umask 077
+
+# Writes stdin to a fresh owner-only file and renames it over $1, so an
+# existing file's mode or open handles never see the new contents.
+write_private_file() {
+    local dest="$1"
+    local tmp
+    tmp=$(mktemp "${dest}.XXXXXX")
+    if ! cat > "$tmp" || ! mv -f "$tmp" "$dest"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 CONFIG_FILE="mitmrouter.conf"
 if [ ! -f "$CONFIG_FILE" ]; then
     if [ -f "${CONFIG_FILE}.example" ]; then
-        cp "${CONFIG_FILE}.example" "$CONFIG_FILE"
+        write_private_file "$CONFIG_FILE" < "${CONFIG_FILE}.example"
         echo "created $CONFIG_FILE from example. edit it and re-run."
         exit 1
     fi
     echo "missing $CONFIG_FILE and ${CONFIG_FILE}.example"
     exit 1
 fi
+chmod 600 "$CONFIG_FILE"
 source "$CONFIG_FILE"
 
 echo "== stop router services"
@@ -52,16 +68,20 @@ if [ "$ACTION" != "refresh" ]; then
 fi
 
 case "$ACTION" in
+    down)
+        echo "== remove generated config files"
+        rm -f "$DNSMASQ_CONF" "$HOSTAPD_CONF"
+        ;;
     up|refresh)
         echo "== create dnsmasq config file"
-        cat > "$DNSMASQ_CONF" <<EOF
+        write_private_file "$DNSMASQ_CONF" <<EOF
 interface=${BR_IFACE}
 dhcp-range=${LAN_DHCP_START},${LAN_DHCP_END},${LAN_SUBNET},12h
 dhcp-option=6,${LAN_DNS_SERVER}
 EOF
 
         echo "== create hostapd config file"
-        cat > "$HOSTAPD_CONF" <<EOF
+        write_private_file "$HOSTAPD_CONF" <<EOF
 interface=${WIFI_IFACE}
 bridge=${BR_IFACE}
 ssid=${WIFI_SSID}
