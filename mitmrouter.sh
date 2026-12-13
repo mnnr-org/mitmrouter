@@ -95,6 +95,16 @@ EOF
         sudo nft delete table inet mitmrouter 2>/dev/null || true
         sudo nft -f - <<EOF
 table inet mitmrouter {
+    chain input {
+        type filter hook input priority filter; policy accept;
+        # bridge clients are untrusted: only DHCP, DNS and redirected (mitm) traffic may reach the host
+        iifname "$BR_IFACE" ct state established,related accept
+        iifname "$BR_IFACE" ct status dnat accept
+        iifname "$BR_IFACE" udp dport 67 accept
+        iifname "$BR_IFACE" meta l4proto { tcp, udp } th dport 53 accept
+        iifname "$BR_IFACE" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+        iifname "$BR_IFACE" drop
+    }
     chain forward {
         type filter hook forward priority filter; policy accept;
         ct state related,established accept
