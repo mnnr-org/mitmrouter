@@ -92,13 +92,22 @@ EOF
         sudo sysctl -w net.bridge.bridge-nf-call-ip6tables=1
 
         echo "== setup nftables ruleset"
-        sudo nft delete table inet mitmrouter 2>/dev/null || true
+        # Declaring, deleting and redefining the table in one batch swaps the
+        # ruleset atomically, so a refresh never leaves the LAN unfiltered.
+        # The forward chain keeps policy accept so forwarding between other
+        # host interfaces (e.g. container bridges) is left to their own rules;
+        # anything entering or leaving the bridge is dropped unless allowed.
         sudo nft -f - <<EOF
+table inet mitmrouter
+delete table inet mitmrouter
 table inet mitmrouter {
     chain forward {
         type filter hook forward priority filter; policy accept;
         ct state related,established accept
         iifname "$BR_IFACE" oifname "$WAN_IFACE" accept
+        iifname "$BR_IFACE" oifname "$BR_IFACE" accept
+        oifname "$BR_IFACE" drop
+        iifname "$BR_IFACE" drop
     }
     chain prerouting {
         type nat hook prerouting priority dstnat;
@@ -107,7 +116,7 @@ table inet mitmrouter {
     }
     chain postrouting {
         type nat hook postrouting priority srcnat;
-        oifname "$WAN_IFACE" masquerade
+        iifname "$BR_IFACE" oifname "$WAN_IFACE" masquerade
     }
 }
 EOF
@@ -120,5 +129,9 @@ EOF
 
         echo "== starting hostapd"
         sudo hostapd "$HOSTAPD_CONF"
+        ;;
+    down)
+        echo "== remove nftables ruleset"
+        sudo nft delete table inet mitmrouter 2>/dev/null || true
         ;;
 esac
